@@ -329,30 +329,13 @@ const server = http.createServer((req, res) => {
       res.end('Method Not Allowed');
       return;
     }
-    const session = getSession(req);
-    if (session) {
-      res.writeHead(302, {Location: '/'});
-      res.end();
-      return;
-    }
-    sendFile(res, path.join(rootDir, 'login.html'), null, req);
+    res.writeHead(302, {Location: '/'});
+    res.end();
     return;
   }
 
   if (requestUrl.pathname === '/styles.css' && (req.method === 'GET' || req.method === 'HEAD')) {
     sendFile(res, path.join(rootDir, 'styles.css'));
-    return;
-  }
-
-  const session = getSession(req);
-  if (!session) {
-    if (requestUrl.pathname.startsWith('/api/')) {
-      sendJson(res, 401, {error: 'Silakan login terlebih dahulu'});
-      return;
-    }
-    const next = encodeURIComponent(`${requestUrl.pathname}${requestUrl.search}`);
-    res.writeHead(302, {Location: `/login.html?next=${next}`});
-    res.end();
     return;
   }
 
@@ -375,7 +358,7 @@ const server = http.createServer((req, res) => {
         const fallback = path.join(rootDir, 'index.html');
         fs.stat(fallback, (fallbackErr) => {
           if (!fallbackErr) {
-            sendFile(res, fallback, session.role, req);
+            sendFile(res, fallback, null, req);
             return;
           }
           res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -385,7 +368,7 @@ const server = http.createServer((req, res) => {
       }
     }
 
-    sendFile(res, filePath, session.role, req);
+    sendFile(res, filePath, null, req);
   });
 });
 

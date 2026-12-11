@@ -638,11 +638,10 @@ function isSupabaseConfigured(){
 async function loadCloudRoomData(roomId){
   if(!isSupabaseConfigured()) return null;
   try {
-    const session = JSON.parse(localStorage.getItem('cleaning_auth_session') || 'null');
     const response = await fetch(`${SUPABASE_URL}/rest/v1/room_data?room_id=eq.${encodeURIComponent(roomId)}&select=data`, {
       headers: {
         apikey: SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${session?.access_token || SUPABASE_ANON_KEY}`
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`
       }
     });
     if(!response.ok) return null;
@@ -656,12 +655,11 @@ async function loadCloudRoomData(roomId){
 async function saveCloudRoomData(roomId, data){
   if(!isSupabaseConfigured()) return false;
   try {
-    const session = JSON.parse(localStorage.getItem('cleaning_auth_session') || 'null');
     const response = await fetch(`${SUPABASE_URL}/rest/v1/room_data`, {
       method: 'POST',
       headers: {
         apikey: SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${session?.access_token || SUPABASE_ANON_KEY}`,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
         'Content-Type': 'application/json',
         Prefer: 'resolution=merge-duplicates'
       },
