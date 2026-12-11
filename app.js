@@ -33,7 +33,11 @@ let ROOMS = [
 ];
 const CUSTOM_ROOMS_STORAGE_KEY = 'cleaning_custom_rooms';
 const CUSTOM_ROOMS_API_URL = '/api/data/custom-rooms';
+const REMOVED_ROOMS_STORAGE_KEY = 'cleaning_removed_rooms';
+const REMOVED_ROOMS_API_URL = '/api/data/removed-rooms';
+const ROOM_SETTINGS_CLOUD_ID = 'cleaning-room-settings';
 let CUSTOM_ROOMS = [];
+let REMOVED_ROOM_IDS = [];
 
 function isValidCustomRoom(room) {
   return room &&
@@ -83,6 +87,40 @@ async function loadCustomRooms() {
 
   const knownRoomIds = new Set(ROOMS.map(room => room.id));
   ROOMS.push(...CUSTOM_ROOMS.filter(room => !knownRoomIds.has(room.id)));
+}
+
+function readCachedRemovedRoomIds(){
+  try {
+    const ids = JSON.parse(localStorage.getItem(REMOVED_ROOMS_STORAGE_KEY) || '[]');
+    return Array.isArray(ids) ? ids.filter(id => typeof id === 'string' && /^[a-z0-9-]+$/i.test(id)) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function loadRemovedRoomIds(){
+  REMOVED_ROOM_IDS = readCachedRemovedRoomIds();
+
+  if(window.location.hostname !== 'erilia3712-tech.github.io'){
+    try {
+      const response = await fetch(REMOVED_ROOMS_API_URL);
+      if(!response.ok) throw new Error(`Server mengembalikan status ${response.status}`);
+      let ids = await response.json();
+      if(ids && !Array.isArray(ids) && Object.keys(ids).length === 0) ids = [];
+      if(!Array.isArray(ids) || !ids.every(id => typeof id === 'string' && /^[a-z0-9-]+$/i.test(id))){
+        throw new Error('Format daftar ruangan terhapus dari server tidak valid');
+      }
+      REMOVED_ROOM_IDS = [...new Set([...ids, ...REMOVED_ROOM_IDS])];
+    } catch(error) {
+      console.error('Gagal memuat daftar ruangan yang dihapus:', error);
+    }
+  }
+
+  const cloudSettings = await loadCloudRoomData(ROOM_SETTINGS_CLOUD_ID);
+  const cloudIds = Array.isArray(cloudSettings?.removedRoomIds)
+    ? cloudSettings.removedRoomIds.filter(id => typeof id === 'string' && /^[a-z0-9-]+$/i.test(id))
+    : [];
+  REMOVED_ROOM_IDS = [...new Set([...REMOVED_ROOM_IDS, ...cloudIds])];
 }
 
 // ===================== ITEM PEMBERSIHAN =====================
@@ -268,11 +306,16 @@ function renderRoomCard(room, container){
   anchor.textContent = 'Buka halaman';
   anchor.setAttribute('target', '_blank');
   anchor.setAttribute('rel', 'noopener');
+  const deleteButton = document.createElement('button');
+  deleteButton.type = 'button';
+  deleteButton.className = 'delete-room-btn';
+  deleteButton.textContent = 'Hapus ruangan';
+  deleteButton.addEventListener('click', () => deleteRoom(room.id));
   const head = document.createElement('div'); head.className='room-card-head';
   head.appendChild(title); head.appendChild(typeBadge);
   card.appendChild(head); card.appendChild(sub); card.appendChild(qrWrap);
   card.appendChild(barcodeLabel); card.appendChild(barcodeCode);
-  card.appendChild(anchor);
+  card.appendChild(anchor); card.appendChild(deleteButton);
   container.appendChild(card);
 }
 
@@ -285,12 +328,13 @@ function renderRoomCards(){
 
   down.innerHTML = '';
   up.innerHTML = '';
-  ROOMS.forEach(room => {
+  const visibleRooms = ROOMS.filter(room => !REMOVED_ROOM_IDS.includes(room.id));
+  visibleRooms.forEach(room => {
     renderRoomCard(room, room.floor.includes('Bawah') ? down : up);
   });
-  const downRooms = ROOMS.filter(room => room.floor.includes('Bawah')).length;
-  const upRooms = ROOMS.filter(room => room.floor.includes('Atas')).length;
-  if(heroStats[0]) heroStats[0].textContent = `${ROOMS.length} Ruangan`;
+  const downRooms = visibleRooms.filter(room => room.floor.includes('Bawah')).length;
+  const upRooms = visibleRooms.filter(room => room.floor.includes('Atas')).length;
+  if(heroStats[0]) heroStats[0].textContent = `${visibleRooms.length} Ruangan`;
   if(downCount) downCount.textContent = `${downRooms} ruangan`;
   if(upCount) upCount.textContent = `${upRooms} ruangan`;
 }
@@ -322,7 +366,7 @@ function createRoomId(name, floor){
   const baseId = `${prefix}-${slug}`;
   let roomId = baseId;
   let suffix = 2;
-  while(ROOMS.some(room => room.id === roomId)){
+  while(ROOMS.some(room => room.id === roomId) || REMOVED_ROOM_IDS.includes(roomId)){
     roomId = `${baseId}-${suffix}`;
     suffix += 1;
   }
@@ -374,6 +418,71 @@ async function persistCustomRooms(rooms){
     throw new Error(`Server menolak penyimpanan ruangan (HTTP ${response.status}). Pastikan server.js terbaru sedang berjalan.`);
   }
   return 'server';
+}
+
+async function persistRemovedRoomIds(ids){
+  const saveLocally = () => {
+    localStorage.setItem(REMOVED_ROOMS_STORAGE_KEY, JSON.stringify(ids));
+    return 'local';
+  };
+  const saveToCloud = () => saveCloudRoomData(ROOM_SETTINGS_CLOUD_ID, {removedRoomIds: ids});
+  if(window.location.hostname === 'erilia3712-tech.github.io'){
+    return await saveToCloud() ? 'cloud' : saveLocally();
+  }
+
+  let response;
+  try {
+    response = await fetch(REMOVED_ROOMS_API_URL, {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(ids)
+    });
+  } catch(error) {
+    console.error('Server daftar ruangan terhapus tidak dapat dijangkau:', error);
+    if(await saveToCloud()) return 'cloud';
+    return saveLocally();
+  }
+  if(response.status === 404 || response.status === 405){
+    if(await saveToCloud()) return 'cloud';
+    return saveLocally();
+  }
+  if(response.redirected && new URL(response.url).pathname === '/login.html'){
+    throw new Error('Sesi login berakhir. Silakan login kembali lalu coba lagi.');
+  }
+
+  const contentType = response.headers.get('Content-Type') || '';
+  const result = contentType.includes('application/json') ? await response.json() : null;
+  if(!response.ok || !result || result.ok !== true){
+    if(result && result.error) throw new Error(result.error);
+    if(!result && response.status === 200){
+      if(await saveToCloud()) return 'cloud';
+      return saveLocally();
+    }
+    throw new Error(`Server menolak penghapusan ruangan (HTTP ${response.status}).`);
+  }
+  return await saveToCloud() ? 'cloud' : 'server';
+}
+
+async function deleteRoom(roomId){
+  const room = getRoomById(roomId);
+  if(!room || REMOVED_ROOM_IDS.includes(roomId)) return;
+  if(!confirm(`Hapus "${room.name}" dari daftar ruangan? Riwayat checklist tetap disimpan.`)) return;
+
+  const message = document.getElementById('room-form-message');
+  const removedIds = [...REMOVED_ROOM_IDS, roomId];
+  try {
+    const savedTo = await persistRemovedRoomIds(removedIds);
+    REMOVED_ROOM_IDS = removedIds;
+    renderRoomCards();
+    message.textContent = savedTo === 'local'
+      ? `Ruangan "${room.name}" dihapus dari daftar. Riwayat tetap tersimpan; perubahan ini hanya berlaku di browser ini.`
+      : `Ruangan "${room.name}" dihapus dari daftar. Riwayat checklist tetap tersimpan.`;
+    message.hidden = false;
+  } catch(error) {
+    console.error('Gagal menghapus ruangan:', error);
+    message.textContent = error.message || 'Ruangan tidak dapat dihapus.';
+    message.hidden = false;
+  }
 }
 
 async function addCustomRoom(event){
@@ -1080,7 +1189,7 @@ function renderMcpTable(){
 }
 
 document.addEventListener('DOMContentLoaded', async ()=>{
-  await loadCustomRooms();
+  await Promise.all([loadCustomRooms(), loadRemovedRoomIds()]);
   const page = document.body.dataset.page;
   if(page==='index') createIndex();
   if(page==='room') loadRoomPage();
