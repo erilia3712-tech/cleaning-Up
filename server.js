@@ -51,10 +51,27 @@ function getLocalIpAddress() {
   return candidates[0] || '127.0.0.1';
 }
 
-function injectBaseUrl(html) {
-  const baseUrl = `http://${getLocalIpAddress()}:${port}`;
-  return html
-    .replace('</head>', `<script>window.__APP_BASE_URL__ = '${baseUrl}';</script></head>`);
+function getRequestBaseUrl(req) {
+  const forwardedHost = (req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+  const requestHost = forwardedHost || req.headers.host || `${host}:${port}`;
+  const forwardedProtocol = (req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  const protocol = forwardedProtocol === 'https' || req.socket.encrypted ? 'https' : 'http';
+
+  try {
+    const requestUrl = new URL(`${protocol}://${requestHost}`);
+    const hostname = requestUrl.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if (['localhost', '127.0.0.1', '0.0.0.0', '::1'].includes(hostname)) {
+      return `http://${getLocalIpAddress()}:${port}`;
+    }
+    return requestUrl.origin;
+  } catch {
+    return `http://${getLocalIpAddress()}:${port}`;
+  }
+}
+
+function injectBaseUrl(html, req) {
+  const baseUrl = getRequestBaseUrl(req);
+  return html.replace('</head>', `<script>window.__APP_BASE_URL__ = ${JSON.stringify(baseUrl)};</script></head>`);
 }
 
 function injectSessionControls(html, role) {
@@ -196,7 +213,7 @@ function handleRoomsApi(req, res, requestUrl) {
     return true;
   }
 
-  if (req.method === 'PUT') {
+  if (req.method === 'POST' || req.method === 'PUT') {
     readRequestBody(req, res, body => {
       let rooms;
       try {
@@ -279,7 +296,7 @@ function handleDataApi(req, res, requestUrl) {
   return true;
 }
 
-function sendFile(res, filePath, role) {
+function sendFile(res, filePath, role, req) {
   const ext = path.extname(filePath).toLowerCase();
   const contentType = mimeTypes[ext] || 'application/octet-stream';
   if (role) res.setHeader('Cache-Control', 'no-store');
@@ -292,7 +309,7 @@ function sendFile(res, filePath, role) {
         return;
       }
       res.writeHead(200, { 'Content-Type': contentType });
-      res.end(injectSessionControls(injectBaseUrl(html), role));
+      res.end(injectSessionControls(injectBaseUrl(html, req), role));
     });
     return;
   }
@@ -318,7 +335,7 @@ const server = http.createServer((req, res) => {
       res.end();
       return;
     }
-    sendFile(res, path.join(rootDir, 'login.html'));
+    sendFile(res, path.join(rootDir, 'login.html'), null, req);
     return;
   }
 
@@ -358,7 +375,7 @@ const server = http.createServer((req, res) => {
         const fallback = path.join(rootDir, 'index.html');
         fs.stat(fallback, (fallbackErr) => {
           if (!fallbackErr) {
-            sendFile(res, fallback, session.role);
+            sendFile(res, fallback, session.role, req);
             return;
           }
           res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -368,7 +385,7 @@ const server = http.createServer((req, res) => {
       }
     }
 
-    sendFile(res, filePath, session.role);
+    sendFile(res, filePath, session.role, req);
   });
 });
 

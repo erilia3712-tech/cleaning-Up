@@ -32,6 +32,7 @@ let ROOMS = [
   {id:'la-toilet-cowo', floor:'Lantai Atas', name:'Toilet Laki-Laki', type:'toilet', gender:'cowo'}
 ];
 const CUSTOM_ROOMS_STORAGE_KEY = 'cleaning_custom_rooms';
+const CUSTOM_ROOMS_API_URL = '/api/data/custom-rooms';
 let CUSTOM_ROOMS = [];
 
 function isValidCustomRoom(room) {
@@ -62,13 +63,15 @@ async function loadCustomRooms() {
   }
 
   try {
-    const response = await fetch('/api/rooms');
+    const response = await fetch(CUSTOM_ROOMS_API_URL);
     if (!response.ok) throw new Error(`Server mengembalikan status ${response.status}`);
-    const rooms = await response.json();
+    let rooms = await response.json();
+    if(rooms && !Array.isArray(rooms) && Object.keys(rooms).length === 0) rooms = [];
     if (!Array.isArray(rooms) || !rooms.every(isValidCustomRoom)) {
       throw new Error('Format daftar ruangan dari server tidak valid');
     }
-    CUSTOM_ROOMS = rooms;
+    const serverRoomIds = new Set(rooms.map(room => room.id));
+    CUSTOM_ROOMS = [...rooms, ...CUSTOM_ROOMS.filter(room => !serverRoomIds.has(room.id))];
   } catch (error) {
     console.error('Gagal memuat daftar ruangan tambahan:', error);
     const message = document.getElementById('room-form-message');
@@ -310,16 +313,31 @@ function createRoomId(name, floor){
 }
 
 async function persistCustomRooms(rooms){
-  if(window.location.hostname === 'erilia3712-tech.github.io'){
+  const saveLocally = () => {
     localStorage.setItem(CUSTOM_ROOMS_STORAGE_KEY, JSON.stringify(rooms));
-    return;
+    return 'local';
+  };
+  if(window.location.hostname === 'erilia3712-tech.github.io'){
+    return saveLocally();
   }
 
-  const response = await fetch('/api/rooms', {
-    method: 'PUT',
+  const request = (url, method) => fetch(url, {
+    method,
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify(rooms)
   });
+  let response;
+  try {
+    response = await request(CUSTOM_ROOMS_API_URL, 'PUT');
+    if(response.status === 404 || response.status === 405){
+      response = await request('/api/rooms', 'POST');
+      if(response.status === 405) response = await request('/api/rooms', 'PUT');
+    }
+  } catch(error) {
+    console.error('Server daftar ruangan tidak dapat dijangkau:', error);
+    return saveLocally();
+  }
+  if(response.status === 405) return saveLocally();
   if(response.redirected && new URL(response.url).pathname === '/login.html'){
     throw new Error('Sesi login berakhir. Silakan login kembali lalu coba lagi.');
   }
@@ -333,8 +351,12 @@ async function persistCustomRooms(rooms){
     if(result && result.error){
       throw new Error(result.error);
     }
-    throw new Error(`Server belum menyediakan fitur simpan ruangan (HTTP ${response.status}). Restart server.js dan coba lagi.`);
+    if(!result && (response.status === 200 || response.status === 404)){
+      return saveLocally();
+    }
+    throw new Error(`Server menolak penyimpanan ruangan (HTTP ${response.status}). Pastikan server.js terbaru sedang berjalan.`);
   }
+  return 'server';
 }
 
 async function addCustomRoom(event){
@@ -364,12 +386,14 @@ async function addCustomRoom(event){
   submitButton.disabled = true;
 
   try {
-    await persistCustomRooms(updatedRooms);
+    const savedTo = await persistCustomRooms(updatedRooms);
     CUSTOM_ROOMS = updatedRooms;
     ROOMS.push(room);
     document.getElementById('new-room-name').value = '';
     renderRoomCards();
-    message.textContent = `Ruangan "${name}" berhasil ditambahkan. QR dibuat otomatis.`;
+    message.textContent = savedTo === 'local'
+      ? `Ruangan "${name}" dan QR berhasil dibuat, tetapi tersimpan hanya di browser ini karena server menolak penyimpanan.`
+      : `Ruangan "${name}" berhasil ditambahkan. QR dibuat otomatis.`;
     message.hidden = false;
   } catch(error) {
     console.error('Gagal menyimpan ruangan baru:', error);
