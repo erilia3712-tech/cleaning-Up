@@ -61,32 +61,33 @@ function readCachedCustomRooms() {
 
 async function loadCustomRooms() {
   CUSTOM_ROOMS = readCachedCustomRooms();
-  if (window.location.hostname === 'erilia3712-tech.github.io') {
-    ROOMS.push(...CUSTOM_ROOMS);
-    return;
-  }
-
-  try {
-    const response = await fetch(CUSTOM_ROOMS_API_URL);
-    if (!response.ok) throw new Error(`Server mengembalikan status ${response.status}`);
-    let rooms = await response.json();
-    if(rooms && !Array.isArray(rooms) && Object.keys(rooms).length === 0) rooms = [];
-    if (!Array.isArray(rooms) || !rooms.every(isValidCustomRoom)) {
-      throw new Error('Format daftar ruangan dari server tidak valid');
-    }
-    const serverRoomIds = new Set(rooms.map(room => room.id));
-    CUSTOM_ROOMS = [...rooms, ...CUSTOM_ROOMS.filter(room => !serverRoomIds.has(room.id))];
-  } catch (error) {
-    console.error('Gagal memuat daftar ruangan tambahan:', error);
-    const message = document.getElementById('room-form-message');
-    if (message) {
-      message.textContent = 'Daftar ruangan tambahan tidak dapat dimuat dari server.';
-      message.hidden = false;
+  if (window.location.hostname !== 'erilia3712-tech.github.io') {
+    try {
+      const response = await fetch(CUSTOM_ROOMS_API_URL);
+      if (!response.ok) throw new Error(`Server mengembalikan status ${response.status}`);
+      let rooms = await response.json();
+      if(rooms && !Array.isArray(rooms) && Object.keys(rooms).length === 0) rooms = [];
+      if (!Array.isArray(rooms) || !rooms.every(isValidCustomRoom)) {
+        throw new Error('Format daftar ruangan dari server tidak valid');
+      }
+      const serverRoomIds = new Set(rooms.map(room => room.id));
+      CUSTOM_ROOMS = [...rooms, ...CUSTOM_ROOMS.filter(room => !serverRoomIds.has(room.id))];
+    } catch (error) {
+      console.error('Gagal memuat daftar ruangan tambahan:', error);
     }
   }
 
   const knownRoomIds = new Set(ROOMS.map(room => room.id));
   ROOMS.push(...CUSTOM_ROOMS.filter(room => !knownRoomIds.has(room.id)));
+
+  const cloudSettings = await loadCloudRoomData(ROOM_SETTINGS_CLOUD_ID);
+  const cloudRooms = Array.isArray(cloudSettings?.customRooms)
+    ? cloudSettings.customRooms.filter(isValidCustomRoom)
+    : [];
+  const cloudRoomIds = new Set(cloudRooms.map(room => room.id));
+  CUSTOM_ROOMS = [...cloudRooms, ...CUSTOM_ROOMS.filter(room => !cloudRoomIds.has(room.id))];
+  const knownRoomIdsAfterCloudLoad = new Set(ROOMS.map(room => room.id));
+  ROOMS.push(...CUSTOM_ROOMS.filter(room => !knownRoomIdsAfterCloudLoad.has(room.id)));
 }
 
 function readCachedRemovedRoomIds(){
@@ -378,8 +379,15 @@ async function persistCustomRooms(rooms){
     localStorage.setItem(CUSTOM_ROOMS_STORAGE_KEY, JSON.stringify(rooms));
     return 'local';
   };
+  const saveToCloud = async () => {
+    const saved = await saveCloudRoomData(ROOM_SETTINGS_CLOUD_ID, {
+      customRooms: rooms,
+      removedRoomIds: REMOVED_ROOM_IDS
+    });
+    return saved ? 'cloud' : saveLocally();
+  };
   if(window.location.hostname === 'erilia3712-tech.github.io'){
-    return saveLocally();
+    return saveToCloud();
   }
 
   const request = (url, method) => fetch(url, {
@@ -396,9 +404,9 @@ async function persistCustomRooms(rooms){
     }
   } catch(error) {
     console.error('Server daftar ruangan tidak dapat dijangkau:', error);
-    return saveLocally();
+    return saveToCloud();
   }
-  if(response.status === 405) return saveLocally();
+  if(response.status === 404 || response.status === 405) return saveToCloud();
   if(response.redirected && new URL(response.url).pathname === '/login.html'){
     throw new Error('Sesi login berakhir. Silakan login kembali lalu coba lagi.');
   }
@@ -413,11 +421,11 @@ async function persistCustomRooms(rooms){
       throw new Error(result.error);
     }
     if(!result && (response.status === 200 || response.status === 404)){
-      return saveLocally();
+      return saveToCloud();
     }
     throw new Error(`Server menolak penyimpanan ruangan (HTTP ${response.status}). Pastikan server.js terbaru sedang berjalan.`);
   }
-  return 'server';
+  return await saveToCloud() ? 'cloud' : 'server';
 }
 
 async function persistRemovedRoomIds(ids){
@@ -425,7 +433,10 @@ async function persistRemovedRoomIds(ids){
     localStorage.setItem(REMOVED_ROOMS_STORAGE_KEY, JSON.stringify(ids));
     return 'local';
   };
-  const saveToCloud = () => saveCloudRoomData(ROOM_SETTINGS_CLOUD_ID, {removedRoomIds: ids});
+  const saveToCloud = () => saveCloudRoomData(ROOM_SETTINGS_CLOUD_ID, {
+    customRooms: CUSTOM_ROOMS,
+    removedRoomIds: ids
+  });
   if(window.location.hostname === 'erilia3712-tech.github.io'){
     return await saveToCloud() ? 'cloud' : saveLocally();
   }
@@ -518,7 +529,7 @@ async function addCustomRoom(event){
     document.getElementById('new-room-name').value = '';
     renderRoomCards();
     message.textContent = savedTo === 'local'
-      ? `Ruangan "${name}" dan QR berhasil dibuat, tetapi tersimpan hanya di browser ini karena server menolak penyimpanan.`
+      ? `Ruangan "${name}" dan QR berhasil dibuat, tetapi tersimpan hanya di browser ini karena penyimpanan bersama tidak tersedia.`
       : `Ruangan "${name}" berhasil ditambahkan. QR dibuat otomatis.`;
     message.hidden = false;
   } catch(error) {
