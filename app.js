@@ -207,8 +207,8 @@ const CEK_STATUS = ['B', 'X'];
 const CEK_COLUMNS = ['Wastafel','Closet','Urinoir','Cermin','Shower','Lantai','Pewangi','Handsoap'];
 
 // Isi dari Supabase Project Settings > API agar data GitHub Pages tersinkron antar perangkat.
-const SUPABASE_URL = 'https://gbmvgggyvcwlglugczft.supabase.co';
-const SUPABASE_ANON_KEY = 'sb_publishable_0Kmcce09GNq6EOHEAI4yMg_279TFI19';
+const SUPABASE_URL = window.CLEANING_UP_SUPABASE.url;
+const SUPABASE_ANON_KEY = window.CLEANING_UP_SUPABASE.anonKey;
 const PUBLIC_APP_BASE_URL = 'https://erilia3712-tech.github.io/cleaning-Up';
 
 // ===================== HUB/PEMBANTU LINK =====================
@@ -638,10 +638,11 @@ function isSupabaseConfigured(){
 async function loadCloudRoomData(roomId){
   if(!isSupabaseConfigured()) return null;
   try {
+    const session = JSON.parse(localStorage.getItem('cleaning_auth_session') || 'null');
     const response = await fetch(`${SUPABASE_URL}/rest/v1/room_data?room_id=eq.${encodeURIComponent(roomId)}&select=data`, {
       headers: {
         apikey: SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${SUPABASE_ANON_KEY}`
+        Authorization: `Bearer ${session?.access_token || SUPABASE_ANON_KEY}`
       }
     });
     if(!response.ok) return null;
@@ -655,11 +656,12 @@ async function loadCloudRoomData(roomId){
 async function saveCloudRoomData(roomId, data){
   if(!isSupabaseConfigured()) return false;
   try {
+    const session = JSON.parse(localStorage.getItem('cleaning_auth_session') || 'null');
     const response = await fetch(`${SUPABASE_URL}/rest/v1/room_data`, {
       method: 'POST',
       headers: {
         apikey: SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        Authorization: `Bearer ${session?.access_token || SUPABASE_ANON_KEY}`,
         'Content-Type': 'application/json',
         Prefer: 'resolution=merge-duplicates'
       },
@@ -1200,6 +1202,7 @@ function renderMcpTable(){
 }
 
 document.addEventListener('DOMContentLoaded', async ()=>{
+  if (window.CleaningUpAuth && !(await window.CleaningUpAuth.requireSession())) return;
   await Promise.all([loadCustomRooms(), loadRemovedRoomIds()]);
   const page = document.body.dataset.page;
   if(page==='index') createIndex();
