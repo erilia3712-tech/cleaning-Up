@@ -53,6 +53,12 @@ body{
 
 .rooms{display:grid;gap:16px;margin-top:18px}
 .floor-card{background:var(--card);border-radius:22px;padding:20px;box-shadow:0 14px 32px rgba(15, 23, 42, 0.06)}
+.add-room-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));align-items:end;gap:12px}
+.add-room-form select,.add-room-form input{padding:10px 12px;border:1px solid var(--line);border-radius:12px;font:inherit;color:var(--text);background:#fff}
+.add-room-form #new-room-gender-field[hidden]{display:none}
+.add-room-submit{padding:10px 14px;border:0;border-radius:999px;background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#fff;cursor:pointer;font:inherit;font-weight:700}
+.add-room-submit:disabled{opacity:.65;cursor:wait}
+.room-form-message{grid-column:1/-1;margin:0;color:var(--muted)}
 .floor-title{display:flex;justify-content:space-between;align-items:center;gap:10px; margin-bottom:14px}
 .floor-title h2{margin:0;font-size:1.08rem}
 .floor-title span{color:var(--muted);font-size:0.9rem}
@@ -166,6 +172,16 @@ body{
 .empty-report{padding:14px;color:var(--muted);text-align:center}
 #saved-at{color:var(--muted);font-size:0.95rem}
 .footer-note{text-align:center;color:var(--muted);margin-top:12px}
+.session-toolbar{display:flex;justify-content:flex-end;align-items:center;gap:12px;padding:10px 24px;color:var(--muted);font-size:.9rem}
+.session-toolbar button{padding:7px 12px;border:1px solid var(--line);border-radius:999px;background:#fff;color:var(--accent);cursor:pointer;font:inherit;font-weight:700}
+.login-card{width:min(100% - 32px, 420px);margin:10vh auto 0;padding:28px;background:var(--card);border:1px solid var(--line);border-radius:24px;box-shadow:0 20px 45px rgba(37,99,235,.12)}
+.login-card .badge{background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#fff}
+.login-card h1{margin:8px 0;font-size:1.6rem}
+.login-form{display:grid;gap:16px;margin-top:24px}
+.login-form select,.login-form input{padding:10px 12px;border:1px solid var(--line);border-radius:12px;font:inherit;color:var(--text);background:#fff}
+.login-form button{padding:11px 14px;border:0;border-radius:999px;background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#fff;cursor:pointer;font:inherit;font-weight:700}
+.login-form button:disabled{opacity:.65;cursor:wait}
+.login-error{margin:0;color:#b91c1c;font-size:.92rem}
 
 /* ====== Tabel MCP ====== */
 .mc-table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:14px}

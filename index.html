@@ -22,10 +22,45 @@
     </header>
 
     <main class="rooms">
+      <section class="floor-card add-room-card">
+        <div class="floor-title">
+          <h2>➕ Tambah Ruangan</h2>
+        </div>
+        <form id="add-room-form" class="add-room-form">
+          <label class="field-group">
+            <span>Nama ruangan</span>
+            <input id="new-room-name" type="text" maxlength="100" placeholder="Contoh: Ruang Arsip" required>
+          </label>
+          <label class="field-group">
+            <span>Lantai</span>
+            <select id="new-room-floor">
+              <option value="Lantai Bawah">Lantai Bawah</option>
+              <option value="Lantai Atas">Lantai Atas</option>
+            </select>
+          </label>
+          <label class="field-group">
+            <span>Jenis</span>
+            <select id="new-room-type">
+              <option value="room">Ruangan</option>
+              <option value="toilet">Toilet</option>
+            </select>
+          </label>
+          <label id="new-room-gender-field" class="field-group" hidden>
+            <span>Jenis toilet</span>
+            <select id="new-room-gender">
+              <option value="cewe">Perempuan</option>
+              <option value="cowo">Laki-laki</option>
+            </select>
+          </label>
+          <button type="submit" class="add-room-submit">Tambah & Buat QR</button>
+          <p id="room-form-message" class="room-form-message" role="status" hidden></p>
+        </form>
+      </section>
+
       <section class="floor-card">
         <div class="floor-title">
           <h2>🏢 Lantai Bawah</h2>
-          <span>13 ruangan</span>
+          <span id="floor-down-count">13 ruangan</span>
         </div>
         <div class="room-list" id="floor-down"></div>
       </section>
@@ -33,7 +68,7 @@
       <section class="floor-card">
         <div class="floor-title">
           <h2>🏢 Lantai Atas</h2>
-          <span>12 ruangan</span>
+          <span id="floor-up-count">12 ruangan</span>
         </div>
         <div class="room-list" id="floor-up"></div>
       </section>
@@ -45,6 +80,6 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-  <script src="app.js?v=20260921"></script>
+  <script src="app.js?v=20261211-rooms"></script>
 </body>
 </html>

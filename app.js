@@ -1,7 +1,7 @@
 // ===================== DATA RUANGAN =====================
 // type: 'room'  => ruangan biasa (7 item pembersihan)
 // type: 'toilet'=> toilet (5 item khusus toilet)
-const ROOMS = [
+let ROOMS = [
   // ----- Lantai Bawah (11) -----
   {id:'lb-klinik', floor:'Lantai Bawah', name:'Ruang Klinik', type:'room', rooms:'ruang'},
   {id:'lb-perpus', floor:'Lantai Bawah', name:'Ruang Perpus', type:'room', rooms:'ruang'},
@@ -31,6 +31,56 @@ const ROOMS = [
   {id:'la-toilet-cewe', floor:'Lantai Atas', name:'Toilet Perempuan', type:'toilet', gender:'cewe'},
   {id:'la-toilet-cowo', floor:'Lantai Atas', name:'Toilet Laki-Laki', type:'toilet', gender:'cowo'}
 ];
+const CUSTOM_ROOMS_STORAGE_KEY = 'cleaning_custom_rooms';
+let CUSTOM_ROOMS = [];
+
+function isValidCustomRoom(room) {
+  return room &&
+    typeof room.id === 'string' &&
+    /^[a-z0-9-]+$/i.test(room.id) &&
+    typeof room.name === 'string' &&
+    room.name.trim().length > 0 &&
+    room.name.length <= 100 &&
+    (room.floor === 'Lantai Bawah' || room.floor === 'Lantai Atas') &&
+    (room.type === 'room' || (room.type === 'toilet' && (room.gender === 'cewe' || room.gender === 'cowo')));
+}
+
+function readCachedCustomRooms() {
+  try {
+    const rooms = JSON.parse(localStorage.getItem(CUSTOM_ROOMS_STORAGE_KEY) || '[]');
+    return Array.isArray(rooms) ? rooms.filter(isValidCustomRoom) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function loadCustomRooms() {
+  CUSTOM_ROOMS = readCachedCustomRooms();
+  if (window.location.hostname === 'erilia3712-tech.github.io') {
+    ROOMS.push(...CUSTOM_ROOMS);
+    return;
+  }
+
+  try {
+    const response = await fetch('/api/rooms');
+    if (!response.ok) throw new Error(`Server mengembalikan status ${response.status}`);
+    const rooms = await response.json();
+    if (!Array.isArray(rooms) || !rooms.every(isValidCustomRoom)) {
+      throw new Error('Format daftar ruangan dari server tidak valid');
+    }
+    CUSTOM_ROOMS = rooms;
+  } catch (error) {
+    console.error('Gagal memuat daftar ruangan tambahan:', error);
+    const message = document.getElementById('room-form-message');
+    if (message) {
+      message.textContent = 'Daftar ruangan tambahan tidak dapat dimuat dari server.';
+      message.hidden = false;
+    }
+  }
+
+  const knownRoomIds = new Set(ROOMS.map(room => room.id));
+  ROOMS.push(...CUSTOM_ROOMS.filter(room => !knownRoomIds.has(room.id)));
+}
 
 // ===================== ITEM PEMBERSIHAN =====================
 // Kondisi Kebersihan - Ruangan biasa (berbasis objek/elemen, bukan kata kerja)
@@ -172,44 +222,162 @@ function getRoomBarcode(room){
   return `${prefix}-${String(idx + 1).padStart(3, '0')}`;
 }
 
-function createIndex(){
+function renderRoomCard(room, container){
+  const card = document.createElement('div'); card.className='room-card';
+  const typeBadge = document.createElement('span');
+  typeBadge.className = room.type === 'toilet' ? 'type-badge type-toilet' : 'type-badge type-room';
+  typeBadge.textContent = room.type === 'toilet' ? '🚻 Toilet' : '🪑 Ruangan';
+  const title = document.createElement('h3'); title.textContent = room.name;
+  const sub = document.createElement('div'); sub.className='room-meta'; sub.textContent = room.floor;
+  const qrWrap = document.createElement('div'); qrWrap.className='qr';
+  const link = getQrTargetUrl(room.id);
+  try {
+    new QRCode(qrWrap, {text:link,width:140,height:140});
+  } catch {
+    qrWrap.textContent = 'QR tidak dapat dibuat';
+  }
+  const barcodeLabel = document.createElement('div');
+  barcodeLabel.className = 'barcode-label';
+  barcodeLabel.textContent = room.name;
+  const barcodeCode = document.createElement('div');
+  barcodeCode.className = 'barcode-code';
+  barcodeCode.textContent = getRoomBarcode(room);
+  const anchor = document.createElement('a');
+  anchor.href = link;
+  anchor.className = 'room-link';
+  anchor.textContent = 'Buka halaman';
+  anchor.setAttribute('target', '_blank');
+  anchor.setAttribute('rel', 'noopener');
+  const head = document.createElement('div'); head.className='room-card-head';
+  head.appendChild(title); head.appendChild(typeBadge);
+  card.appendChild(head); card.appendChild(sub); card.appendChild(qrWrap);
+  card.appendChild(barcodeLabel); card.appendChild(barcodeCode);
+  card.appendChild(anchor);
+  container.appendChild(card);
+}
+
+function renderRoomCards(){
   const down = document.getElementById('floor-down');
   const up = document.getElementById('floor-up');
   const heroStats = document.querySelectorAll('.hero-stat');
+  const downCount = document.getElementById('floor-down-count');
+  const upCount = document.getElementById('floor-up-count');
+
+  down.innerHTML = '';
+  up.innerHTML = '';
+  ROOMS.forEach(room => {
+    renderRoomCard(room, room.floor.includes('Bawah') ? down : up);
+  });
+  const downRooms = ROOMS.filter(room => room.floor.includes('Bawah')).length;
+  const upRooms = ROOMS.filter(room => room.floor.includes('Atas')).length;
+  if(heroStats[0]) heroStats[0].textContent = `${ROOMS.length} Ruangan`;
+  if(downCount) downCount.textContent = `${downRooms} ruangan`;
+  if(upCount) upCount.textContent = `${upRooms} ruangan`;
+}
+
+function createIndex(){
   const serverAddress = document.getElementById('server-address');
+  const form = document.getElementById('add-room-form');
+  const roomType = document.getElementById('new-room-type');
+  const genderField = document.getElementById('new-room-gender-field');
   if(serverAddress){
     serverAddress.textContent = `Alamat server: ${getBaseUrl()}`;
   }
-  if(heroStats[0]) heroStats[0].textContent = `${ROOMS.length} Ruangan`;
+  const heroStats = document.querySelectorAll('.hero-stat');
   if(heroStats[1]) heroStats[1].textContent = `${STATUS_OPTIONS.length} Status`;
+  renderRoomCards();
 
-  ROOMS.forEach(r=>{
-    const card = document.createElement('div'); card.className='room-card';
-    const typeBadge = document.createElement('span');
-    typeBadge.className = r.type === 'toilet' ? 'type-badge type-toilet' : 'type-badge type-room';
-    typeBadge.textContent = r.type === 'toilet' ? '🚻 Toilet' : '🪑 Ruangan';
-    const title = document.createElement('h3'); title.textContent = r.name;
-    const sub = document.createElement('div'); sub.className='room-meta'; sub.textContent = r.floor;
-    const qrWrap = document.createElement('div'); qrWrap.className='qr';
-    const link = getQrTargetUrl(r.id);
-    try { new QRCode(qrWrap, {text:link,width:140,height:140}); } catch(e){}
-    // Label barcode: nama ruangan + kode unik (agar tidak tertukar saat scan/input)
-    const barcodeLabel = document.createElement('div');
-    barcodeLabel.className = 'barcode-label';
-    barcodeLabel.textContent = `${r.name}`;
-    const barcodeCode = document.createElement('div');
-    barcodeCode.className = 'barcode-code';
-    barcodeCode.textContent = getRoomBarcode(r);
-    const a = document.createElement('a'); a.href = link; a.className='room-link'; a.textContent = 'Buka halaman';
-    a.setAttribute('target', '_blank');
-    a.setAttribute('rel', 'noopener');
-    const head = document.createElement('div'); head.className='room-card-head';
-    head.appendChild(title); head.appendChild(typeBadge);
-    card.appendChild(head); card.appendChild(sub); card.appendChild(qrWrap);
-    card.appendChild(barcodeLabel); card.appendChild(barcodeCode);
-    card.appendChild(a);
-    if(r.floor.includes('Bawah')) down.appendChild(card); else up.appendChild(card);
+  if(roomType && genderField){
+    roomType.addEventListener('change', () => {
+      genderField.hidden = roomType.value !== 'toilet';
+    });
+  }
+  if(form) form.addEventListener('submit', addCustomRoom);
+}
+
+function createRoomId(name, floor){
+  const slug = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'ruangan';
+  const prefix = floor === 'Lantai Bawah' ? 'lb' : 'la';
+  const baseId = `${prefix}-${slug}`;
+  let roomId = baseId;
+  let suffix = 2;
+  while(ROOMS.some(room => room.id === roomId)){
+    roomId = `${baseId}-${suffix}`;
+    suffix += 1;
+  }
+  return roomId;
+}
+
+async function persistCustomRooms(rooms){
+  if(window.location.hostname === 'erilia3712-tech.github.io'){
+    localStorage.setItem(CUSTOM_ROOMS_STORAGE_KEY, JSON.stringify(rooms));
+    return;
+  }
+
+  const response = await fetch('/api/rooms', {
+    method: 'PUT',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(rooms)
   });
+  if(response.redirected && new URL(response.url).pathname === '/login.html'){
+    throw new Error('Sesi login berakhir. Silakan login kembali lalu coba lagi.');
+  }
+
+  const contentType = response.headers.get('Content-Type') || '';
+  let result = null;
+  if(contentType.includes('application/json')){
+    result = await response.json();
+  }
+  if(!response.ok || !result || result.ok !== true){
+    if(result && result.error){
+      throw new Error(result.error);
+    }
+    throw new Error(`Server belum menyediakan fitur simpan ruangan (HTTP ${response.status}). Restart server.js dan coba lagi.`);
+  }
+}
+
+async function addCustomRoom(event){
+  event.preventDefault();
+  const form = event.currentTarget;
+  const message = document.getElementById('room-form-message');
+  const submitButton = form.querySelector('button[type="submit"]');
+  const name = document.getElementById('new-room-name').value.trim();
+  const floor = document.getElementById('new-room-floor').value;
+  const type = document.getElementById('new-room-type').value;
+  const gender = document.getElementById('new-room-gender').value;
+  if(!name){
+    message.textContent = 'Nama ruangan wajib diisi.';
+    message.hidden = false;
+    return;
+  }
+
+  const room = {
+    id: createRoomId(name, floor),
+    floor,
+    name,
+    type,
+    ...(type === 'toilet' ? {gender} : {rooms:'ruang'})
+  };
+  const updatedRooms = [...CUSTOM_ROOMS, room];
+  message.hidden = true;
+  submitButton.disabled = true;
+
+  try {
+    await persistCustomRooms(updatedRooms);
+    CUSTOM_ROOMS = updatedRooms;
+    ROOMS.push(room);
+    document.getElementById('new-room-name').value = '';
+    renderRoomCards();
+    message.textContent = `Ruangan "${name}" berhasil ditambahkan. QR dibuat otomatis.`;
+    message.hidden = false;
+  } catch(error) {
+    console.error('Gagal menyimpan ruangan baru:', error);
+    message.textContent = error.message || 'Ruangan tidak dapat disimpan.';
+    message.hidden = false;
+  } finally {
+    submitButton.disabled = false;
+  }
 }
 
 // ===================== PENGELOLAAN DATA (localStorage CRUD) =====================
@@ -238,7 +406,7 @@ function saveRoomData(roomId, data){
 
 function getSyncApiUrl(roomId){
   if(window.location.hostname === 'erilia3712-tech.github.io') return '';
-  const baseUrl = window.__APP_BASE_URL__ || `${window.location.protocol}//${window.location.hostname}:3000`;
+  const baseUrl = window.location.origin;
   return `${baseUrl}/api/data/${encodeURIComponent(roomId)}`;
 }
 
@@ -833,7 +1001,8 @@ function renderMcpTable(){
   });
 }
 
-document.addEventListener('DOMContentLoaded', ()=>{
+document.addEventListener('DOMContentLoaded', async ()=>{
+  await loadCustomRooms();
   const page = document.body.dataset.page;
   if(page==='index') createIndex();
   if(page==='room') loadRoomPage();

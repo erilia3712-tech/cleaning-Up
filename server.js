@@ -2,11 +2,20 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 
 const host = '0.0.0.0';
 const port = process.env.PORT || 3000;
 const rootDir = __dirname;
 const dataFile = path.join(rootDir, 'cleaning-data.json');
+const roomsFile = path.join(rootDir, 'cleaning-rooms.json');
+const sessionDurationMs = 8 * 60 * 60 * 1000;
+const sessionCookieName = 'cleaning_session';
+const users = {
+  pj: process.env.PJ_PASSWORD || 'ppsdm',
+  ob: process.env.OB_PASSWORD || 'bnn'
+};
+const sessions = new Map();
 
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8',
@@ -44,7 +53,112 @@ function getLocalIpAddress() {
 
 function injectBaseUrl(html) {
   const baseUrl = `http://${getLocalIpAddress()}:${port}`;
-  return html.replace('</head>', `<script>window.__APP_BASE_URL__ = '${baseUrl}';</script></head>`);
+  return html
+    .replace('</head>', `<script>window.__APP_BASE_URL__ = '${baseUrl}';</script></head>`);
+}
+
+function injectSessionControls(html, role) {
+  if (!role) return html;
+
+  const controls = `<div class="session-toolbar"><span>Masuk sebagai <strong>${role.toUpperCase()}</strong></span><button type="button" id="logout-btn">Keluar</button></div><script>
+    document.getElementById('logout-btn').addEventListener('click', async () => {
+      const response = await fetch('/api/logout', {method: 'POST'});
+      if (response.ok) window.location.href = '/login.html';
+    });
+  </script>`;
+
+  return html.replace(/(<body\b[^>]*>)/i, `$1${controls}`);
+}
+
+function getCookies(req) {
+  return Object.fromEntries((req.headers.cookie || '').split(';').map(cookie => {
+    const separator = cookie.indexOf('=');
+    if (separator < 0) return ['', ''];
+    return [cookie.slice(0, separator).trim(), cookie.slice(separator + 1).trim()];
+  }).filter(([name]) => name));
+}
+
+function getSession(req) {
+  const token = getCookies(req)[sessionCookieName];
+  if (!token) return null;
+
+  const session = sessions.get(token);
+  if (!session) return null;
+  if (session.expiresAt <= Date.now()) {
+    sessions.delete(token);
+    return null;
+  }
+  return session;
+}
+
+function setSessionCookie(res, req, token, maxAge) {
+  const secure = req.socket.encrypted || process.env.COOKIE_SECURE === 'true' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `${sessionCookieName}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure}`);
+}
+
+function readRequestBody(req, res, callback, maxLength = 8192) {
+  let body = '';
+  let tooLarge = false;
+  req.on('data', chunk => {
+    if (tooLarge) return;
+    body += chunk;
+    if (body.length > maxLength) {
+      tooLarge = true;
+      sendJson(res, 413, {error: 'Permintaan terlalu besar'});
+    }
+  });
+  req.on('end', () => {
+    if (!tooLarge) callback(body);
+  });
+}
+
+function handleAuthApi(req, res, requestUrl) {
+  if (requestUrl.pathname === '/api/login' && req.method === 'POST') {
+    readRequestBody(req, res, body => {
+      let payload;
+      try {
+        payload = JSON.parse(body || '{}');
+      } catch {
+        sendJson(res, 400, {error: 'Data login tidak valid'});
+        return;
+      }
+
+      const role = typeof payload.role === 'string' ? payload.role.toLowerCase() : '';
+      const password = typeof payload.password === 'string' ? payload.password : '';
+      const expectedPassword = users[role];
+      if (!expectedPassword) {
+        sendJson(res, 401, {error: 'Nama pengguna atau password salah'});
+        return;
+      }
+
+      const providedHash = crypto.createHash('sha256').update(password).digest();
+      const expectedHash = crypto.createHash('sha256').update(expectedPassword).digest();
+      if (!crypto.timingSafeEqual(providedHash, expectedHash)) {
+        sendJson(res, 401, {error: 'Nama pengguna atau password salah'});
+        return;
+      }
+
+      const now = Date.now();
+      sessions.forEach((session, token) => {
+        if (session.expiresAt <= now) sessions.delete(token);
+      });
+      const token = crypto.randomBytes(32).toString('hex');
+      sessions.set(token, {role, expiresAt: now + sessionDurationMs});
+      setSessionCookie(res, req, token, sessionDurationMs / 1000);
+      sendJson(res, 200, {ok: true, role});
+    });
+    return true;
+  }
+
+  if (requestUrl.pathname === '/api/logout' && req.method === 'POST') {
+    const token = getCookies(req)[sessionCookieName];
+    if (token) sessions.delete(token);
+    setSessionCookie(res, req, '', 0);
+    sendJson(res, 200, {ok: true});
+    return true;
+  }
+
+  return false;
 }
 
 function readSharedData() {
@@ -59,22 +173,82 @@ function writeSharedData(data) {
   fs.writeFileSync(dataFile, JSON.stringify(data, null, 2), 'utf8');
 }
 
+function readCustomRooms() {
+  try {
+    const rooms = JSON.parse(fs.readFileSync(roomsFile, 'utf8'));
+    return Array.isArray(rooms) ? rooms : [];
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
+}
+
+function handleRoomsApi(req, res, requestUrl) {
+  if (requestUrl.pathname !== '/api/rooms') return false;
+
+  if (req.method === 'GET') {
+    try {
+      sendJson(res, 200, readCustomRooms());
+    } catch (error) {
+      console.error('Gagal membaca daftar ruangan:', error);
+      sendJson(res, 500, {error: 'Daftar ruangan tidak dapat dimuat'});
+    }
+    return true;
+  }
+
+  if (req.method === 'PUT') {
+    readRequestBody(req, res, body => {
+      let rooms;
+      try {
+        rooms = JSON.parse(body || '[]');
+      } catch {
+        sendJson(res, 400, {error: 'Data ruangan tidak valid'});
+        return;
+      }
+
+      const validFloors = ['Lantai Bawah', 'Lantai Atas'];
+      const validRooms = Array.isArray(rooms) && rooms.length <= 100 && rooms.every(room =>
+        room &&
+        typeof room.id === 'string' &&
+        /^[a-z0-9-]+$/i.test(room.id) &&
+        typeof room.name === 'string' &&
+        room.name.trim().length > 0 &&
+        room.name.length <= 100 &&
+        validFloors.includes(room.floor) &&
+        (room.type === 'room' || room.type === 'toilet') &&
+        (room.type !== 'toilet' || room.gender === 'cewe' || room.gender === 'cowo')
+      );
+
+      if (!validRooms || new Set(rooms.map(room => room.id)).size !== rooms.length) {
+        sendJson(res, 400, {error: 'Data ruangan tidak valid'});
+        return;
+      }
+
+      try {
+        fs.writeFileSync(roomsFile, JSON.stringify(rooms, null, 2), 'utf8');
+        sendJson(res, 200, {ok: true});
+      } catch (error) {
+        console.error('Gagal menyimpan daftar ruangan:', error);
+        sendJson(res, 500, {error: 'Daftar ruangan tidak dapat disimpan'});
+      }
+    }, 65536);
+    return true;
+  }
+
+  sendJson(res, 405, {error: 'Method tidak didukung'});
+  return true;
+}
+
 function sendJson(res, statusCode, payload) {
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, PUT, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type'
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff'
   });
   res.end(JSON.stringify(payload));
 }
 
 function handleDataApi(req, res, requestUrl) {
-  if (req.method === 'OPTIONS') {
-    sendJson(res, 204, {});
-    return true;
-  }
-
   const match = requestUrl.pathname.match(/^\/api\/data\/([a-z0-9-]+)$/i);
   if (!match) return false;
 
@@ -105,9 +279,10 @@ function handleDataApi(req, res, requestUrl) {
   return true;
 }
 
-function sendFile(res, filePath) {
+function sendFile(res, filePath, role) {
   const ext = path.extname(filePath).toLowerCase();
   const contentType = mimeTypes[ext] || 'application/octet-stream';
+  if (role) res.setHeader('Cache-Control', 'no-store');
 
   if (ext === '.html') {
     fs.readFile(filePath, 'utf8', (err, html) => {
@@ -117,7 +292,7 @@ function sendFile(res, filePath) {
         return;
       }
       res.writeHead(200, { 'Content-Type': contentType });
-      res.end(injectBaseUrl(html));
+      res.end(injectSessionControls(injectBaseUrl(html), role));
     });
     return;
   }
@@ -129,6 +304,42 @@ function sendFile(res, filePath) {
 const server = http.createServer((req, res) => {
   const requestUrl = new URL(req.url, `http://${req.headers.host || `${host}:${port}`}`);
 
+  if (handleAuthApi(req, res, requestUrl)) return;
+
+  if (requestUrl.pathname === '/login.html') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, {'Content-Type': 'text/plain; charset=utf-8'});
+      res.end('Method Not Allowed');
+      return;
+    }
+    const session = getSession(req);
+    if (session) {
+      res.writeHead(302, {Location: '/'});
+      res.end();
+      return;
+    }
+    sendFile(res, path.join(rootDir, 'login.html'));
+    return;
+  }
+
+  if (requestUrl.pathname === '/styles.css' && (req.method === 'GET' || req.method === 'HEAD')) {
+    sendFile(res, path.join(rootDir, 'styles.css'));
+    return;
+  }
+
+  const session = getSession(req);
+  if (!session) {
+    if (requestUrl.pathname.startsWith('/api/')) {
+      sendJson(res, 401, {error: 'Silakan login terlebih dahulu'});
+      return;
+    }
+    const next = encodeURIComponent(`${requestUrl.pathname}${requestUrl.search}`);
+    res.writeHead(302, {Location: `/login.html?next=${next}`});
+    res.end();
+    return;
+  }
+
+  if (handleRoomsApi(req, res, requestUrl)) return;
   if (handleDataApi(req, res, requestUrl)) return;
 
   let filePath = safePath(requestUrl.pathname);
@@ -147,7 +358,7 @@ const server = http.createServer((req, res) => {
         const fallback = path.join(rootDir, 'index.html');
         fs.stat(fallback, (fallbackErr) => {
           if (!fallbackErr) {
-            sendFile(res, fallback);
+            sendFile(res, fallback, session.role);
             return;
           }
           res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -157,7 +368,7 @@ const server = http.createServer((req, res) => {
       }
     }
 
-    sendFile(res, filePath);
+    sendFile(res, filePath, session.role);
   });
 });
 
