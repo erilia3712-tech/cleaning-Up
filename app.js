@@ -170,14 +170,27 @@ const CEK_COLUMNS = ['Wastafel','Closet','Urinoir','Cermin','Shower','Lantai','P
 // Isi dari Supabase Project Settings > API agar data GitHub Pages tersinkron antar perangkat.
 const SUPABASE_URL = 'https://gbmvgggyvcwlglugczft.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_0Kmcce09GNq6EOHEAI4yMg_279TFI19';
+const PUBLIC_APP_BASE_URL = 'https://erilia3712-tech.github.io/cleaning-Up';
 
 // ===================== HUB/PEMBANTU LINK =====================
 function getBaseUrl() {
   if(window.__APP_BASE_URL__) return window.__APP_BASE_URL__;
   if(window.location.hostname === 'erilia3712-tech.github.io'){
-    return 'https://erilia3712-tech.github.io/cleaning-Up';
+    return PUBLIC_APP_BASE_URL;
   }
   return window.location.origin;
+}
+
+function getQrBaseUrl() {
+  const hostname = window.location.hostname.toLowerCase();
+  const octets = hostname.split('.').map(Number);
+  const isPrivateIpv4 = octets.length === 4 && (
+    octets[0] === 10 ||
+    (octets[0] === 192 && octets[1] === 168) ||
+    (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31)
+  );
+  const isLocalHost = ['localhost', '127.0.0.1', '0.0.0.0', '::1'].includes(hostname);
+  return isLocalHost || isPrivateIpv4 ? PUBLIC_APP_BASE_URL : getBaseUrl();
 }
 
 function buildAppUrl(path, params = {}) {
@@ -199,7 +212,11 @@ function buildAppUrl(path, params = {}) {
 function getQrTargetUrl(roomId){
   const room = getRoomById(roomId);
   if(!room) return '';
-  return buildAppUrl('room.html', {id: room.id});
+  const url = new URL('room.html', `${getQrBaseUrl()}/`);
+  Object.entries(getRoomPageParams(room)).forEach(([key, value]) => {
+    if(value) url.searchParams.set(key, value);
+  });
+  return url.toString();
 }
 
 function getCheckItems(room){
@@ -407,6 +424,40 @@ async function addCustomRoom(event){
 // ===================== PENGELOLAAN DATA (localStorage CRUD) =====================
 function getRoomById(id){return ROOMS.find(r=>r.id===id)}
 
+function getRoomFromPageParams(params){
+  const id = params.get('id');
+  const name = params.get('name');
+  const floor = params.get('floor');
+  const type = params.get('type');
+  const gender = params.get('gender');
+  if(!id || !/^[a-z0-9-]+$/i.test(id) || !name || name.length > 100) return null;
+  if(floor !== 'Lantai Bawah' && floor !== 'Lantai Atas') return null;
+  if(type !== 'room' && type !== 'toilet') return null;
+  if(type === 'toilet' && gender !== 'cewe' && gender !== 'cowo') return null;
+  return {id, name, floor, type, ...(type === 'toilet' ? {gender} : {rooms:'ruang'})};
+}
+
+function escapeHtml(value){
+  return String(value).replace(/[&<>"']/g, character => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  })[character]);
+}
+
+function getRoomPageParams(room, extra = {}){
+  return {
+    ...extra,
+    id: room.id,
+    name: room.name,
+    floor: room.floor,
+    type: room.type,
+    gender: room.gender
+  };
+}
+
 function getRoomStorageKey(roomId){ return `checklist_${roomId}`; }
 
 // Struktur data per record: {statuses:[...], note:'...', cleaner:'...', savedAt:'ISO'}
@@ -591,7 +642,7 @@ function loadSummaryPage(){
   const params = new URLSearchParams(location.search);
   const id = params.get('id');
   const monthKey = params.get('month') || `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
-  const room = getRoomById(id);
+  const room = getRoomById(id) || getRoomFromPageParams(params);
   const title = document.getElementById('room-title');
   const summary = document.getElementById('room-info');
   const monthInput = document.getElementById('summary-month');
@@ -599,9 +650,9 @@ function loadSummaryPage(){
 
   if(!room){ title.textContent='Ruangan tidak ditemukan'; summary.innerHTML=''; return; }
   title.textContent = `${room.floor} — ${room.name}`;
-  summary.innerHTML = `<span class="info-pill">📍 ${room.floor}</span><span class="info-pill">🧼 ${room.name}</span>`;
+  summary.innerHTML = `<span class="info-pill">📍 ${escapeHtml(room.floor)}</span><span class="info-pill">🧼 ${escapeHtml(room.name)}</span>`;
   monthInput.value = monthKey;
-  backLink.href = buildAppUrl('room.html', {id: room.id});
+  backLink.href = buildAppUrl('room.html', getRoomPageParams(room));
 
   let data = readRoomData(room.id);
   renderMonthReport(room.id, data, monthKey);
@@ -617,7 +668,7 @@ function loadSummaryPage(){
   monthInput.addEventListener('change', () => {
     const nextMonth = monthInput.value;
     if(!nextMonth) return;
-    history.replaceState({}, '', buildAppUrl('summary.html', {id: room.id, month: nextMonth}));
+    history.replaceState({}, '', buildAppUrl('summary.html', getRoomPageParams(room, {month: nextMonth})));
     renderMonthReport(room.id, data, nextMonth);
   });
 
@@ -633,7 +684,7 @@ function renderMonthReport(roomId, data, monthKey){
   const tableEl = document.getElementById('month-report-table');
   if(!statsEl || !chartEl || !tableEl) return;
 
-  const room = getRoomById(roomId);
+  const room = getRoomById(roomId) || getRoomFromPageParams(new URLSearchParams(location.search));
   const items = getCheckItems(room);
   const workItems = getWorkItems(room);
   const monthData = data?.[monthKey] || {};
@@ -708,7 +759,10 @@ function renderMonthReport(roomId, data, monthKey){
 function updateReportLink(roomId, monthKey){
   const link = document.getElementById('open-report');
   if(!link) return;
-  link.href = buildAppUrl('summary.html', {id: roomId, month: monthKey});
+  const room = getRoomById(roomId) || getRoomFromPageParams(new URLSearchParams(location.search));
+  link.href = buildAppUrl('summary.html', room
+    ? getRoomPageParams(room, {month: monthKey})
+    : {id: roomId, month: monthKey});
 }
 
 function showStatusMessage(message){
@@ -721,12 +775,12 @@ function showStatusMessage(message){
 function loadRoomPage(){
   const params = new URLSearchParams(location.search);
   const id = params.get('id');
-  const room = getRoomById(id);
+  const room = getRoomById(id) || getRoomFromPageParams(params);
   const title = document.getElementById('room-title');
   const summary = document.getElementById('room-info');
   if(!room){ title.textContent='Ruangan tidak ditemukan'; summary.innerHTML=''; return }
   title.textContent = `${room.floor} — ${room.name}`;
-  summary.innerHTML = `<span class="info-pill">📍 ${room.floor}</span><span class="info-pill">🧼 ${room.name}</span>${room.type === 'toilet' ? '<span class="info-pill">🚻 Toilet</span>' : ''}`;
+  summary.innerHTML = `<span class="info-pill">📍 ${escapeHtml(room.floor)}</span><span class="info-pill">🧼 ${escapeHtml(room.name)}</span>${room.type === 'toilet' ? '<span class="info-pill">🚻 Toilet</span>' : ''}`;
 
   const barcodeQr = document.getElementById('barcode-qr');
   if(barcodeQr){
