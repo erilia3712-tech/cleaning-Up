@@ -36,7 +36,7 @@
           },
           body: JSON.stringify({email: ROLE_EMAILS[role], password})
         });
-        const result = await response.json();
+        const result = await readJsonResponse(response, 'Layanan login');
         if (!response.ok) {
           const message = result.code === 'invalid_credentials'
             ? 'Nama pengguna atau password salah, atau akun belum dibuat/diaktifkan di Supabase Auth.'
@@ -112,7 +112,7 @@
       }
       if (!response.ok) throw new Error(`Verifikasi login gagal (HTTP ${response.status}).`);
 
-      const user = await response.json();
+      const user = await readJsonResponse(response, 'Verifikasi login');
       const email = typeof user.email === 'string' ? user.email.toLowerCase() : '';
       const role = Object.keys(ROLE_EMAILS).find(key => ROLE_EMAILS[key] === email);
       if (!role) {
@@ -144,7 +144,7 @@
       },
       body: JSON.stringify({refresh_token: session.refresh_token})
     });
-    const result = await response.json();
+    const result = await readJsonResponse(response, 'Perpanjangan sesi');
     if (!response.ok) {
       localStorage.removeItem(SESSION_STORAGE_KEY);
       redirectToLogin();
@@ -155,6 +155,19 @@
       refresh_token: result.refresh_token,
       expires_at: Date.now() + Number(result.expires_in) * 1000
     };
+  }
+
+  async function readJsonResponse(response, serviceName) {
+    const body = await response.text();
+    if (!body.trim()) {
+      throw new Error(`${serviceName} mengembalikan respons kosong (HTTP ${response.status}). Periksa koneksi dan konfigurasi Supabase.`);
+    }
+
+    try {
+      return JSON.parse(body);
+    } catch {
+      throw new Error(`${serviceName} mengirim respons yang tidak valid (HTTP ${response.status}).`);
+    }
   }
 
   function redirectToLogin() {
