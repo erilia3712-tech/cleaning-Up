@@ -1204,7 +1204,7 @@ async function requireRoomPassword(){
   }
 
   try {
-    if(sessionStorage.getItem(accessKey) === 'granted'){
+    if(localStorage.getItem(accessKey) === 'granted'){
       roomApp.hidden = false;
       return true;
     }
@@ -1233,7 +1233,7 @@ async function requireRoomPassword(){
       }
 
       try {
-        sessionStorage.setItem(accessKey, 'granted');
+        localStorage.setItem(accessKey, 'granted');
       } catch(storageError) {
         console.warn('Status akses password tidak dapat disimpan:', storageError);
       }
