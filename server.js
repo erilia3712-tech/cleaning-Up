@@ -11,10 +11,14 @@ const dataFile = path.join(rootDir, 'cleaning-data.json');
 const roomsFile = path.join(rootDir, 'cleaning-rooms.json');
 const sessionDurationMs = 8 * 60 * 60 * 1000;
 const sessionCookieName = 'cleaning_session';
+const isProduction = process.env.NODE_ENV === 'production';
 const users = {
-  pj: process.env.PJ_PASSWORD || 'ppsdm',
-  ob: process.env.OB_PASSWORD || 'bnn'
+  pj: process.env.PJ_PASSWORD || (isProduction ? '' : 'ppsdm'),
+  ob: process.env.OB_PASSWORD || (isProduction ? '' : 'bnn')
 };
+if (isProduction && (!users.pj || !users.ob)) {
+  throw new Error('Set PJ_PASSWORD and OB_PASSWORD in the production environment.');
+}
 const sessions = new Map();
 
 const mimeTypes = {
@@ -96,7 +100,8 @@ function getCookies(req) {
 }
 
 function getSession(req) {
-  const token = getCookies(req)[sessionCookieName];
+  const bearer = (req.headers.authorization || '').match(/^Bearer\s+([a-f0-9]+)$/i);
+  const token = bearer ? bearer[1] : getCookies(req)[sessionCookieName];
   if (!token) return null;
 
   const session = sessions.get(token);
@@ -168,13 +173,14 @@ function handleAuthApi(req, res, requestUrl) {
       const token = crypto.randomBytes(32).toString('hex');
       sessions.set(token, {role, expiresAt: now + sessionDurationMs});
       setSessionCookie(res, req, token, sessionDurationMs / 1000);
-      sendJson(res, 200, {ok: true, role});
+      sendJson(res, 200, {ok: true, role, token});
     });
     return true;
   }
 
   if (requestUrl.pathname === '/api/logout' && req.method === 'POST') {
-    const token = getCookies(req)[sessionCookieName];
+    const bearer = (req.headers.authorization || '').match(/^Bearer\s+([a-f0-9]+)$/i);
+    const token = bearer ? bearer[1] : getCookies(req)[sessionCookieName];
     if (token) sessions.delete(token);
     setSessionCookie(res, req, '', 0);
     sendJson(res, 200, {ok: true});
@@ -326,6 +332,26 @@ function sendFile(res, filePath, role, req) {
 
 const server = http.createServer((req, res) => {
   const requestUrl = new URL(req.url, `http://${req.headers.host || `${host}:${port}`}`);
+  const isApiRequest = requestUrl.pathname.startsWith('/api/');
+  const allowedOrigin = process.env.PUBLIC_APP_ORIGIN;
+  const hasAllowedOrigin = Boolean(allowedOrigin && req.headers.origin === allowedOrigin);
+
+  if (isApiRequest && hasAllowedOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
+
+  if (isApiRequest && req.method === 'OPTIONS') {
+    if (!hasAllowedOrigin) {
+      sendJson(res, 403, {error: 'Origin tidak diizinkan'});
+      return;
+    }
+    res.writeHead(204);
+    res.end();
+    return;
+  }
 
   if (handleAuthApi(req, res, requestUrl)) return;
 
@@ -341,6 +367,11 @@ const server = http.createServer((req, res) => {
   }
 
   const session = getSession(req);
+  if ((requestUrl.pathname === '/api/rooms' || requestUrl.pathname.startsWith('/api/data/')) && !session) {
+    sendJson(res, 401, {error: 'Sesi login diperlukan'});
+    return;
+  }
+
   if (requestUrl.pathname === '/' || requestUrl.pathname === '/index.html') {
     if (!session) {
       res.writeHead(302, {Location: '/login.html'});
