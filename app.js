@@ -1247,7 +1247,7 @@ async function requireRoomPassword(){
 
 document.addEventListener('DOMContentLoaded', async ()=>{
   const page = document.body.dataset.page;
-  if((page === 'index' || page === 'room') && !(await requireRoomPassword())) return;
+  if(page === 'index' && !(await requireRoomPassword())) return;
   await Promise.all([loadCustomRooms(), loadRemovedRoomIds()]);
   if(page==='index') createIndex();
   if(page==='room') loadRoomPage();
