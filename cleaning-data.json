@@ -70,5 +70,28 @@
         "savedAt": "2026-09-21T13:10:24.388Z"
       }
     }
-  }
+  },
+  "custom-rooms": [
+    {
+      "id": "lb-ruang-alat-alat",
+      "floor": "Lantai Bawah",
+      "name": "ruang alat alat",
+      "type": "room",
+      "rooms": "ruang"
+    },
+    {
+      "id": "lb-ruang-alat-alat-2",
+      "floor": "Lantai Bawah",
+      "name": "ruang alat alat",
+      "type": "room",
+      "rooms": "ruang"
+    },
+    {
+      "id": "lb-ruang-alat-alat-3",
+      "floor": "Lantai Bawah",
+      "name": "ruang alat alat",
+      "type": "room",
+      "rooms": "ruang"
+    }
+  ]
 }
