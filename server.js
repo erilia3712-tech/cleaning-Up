@@ -130,6 +130,12 @@ function readRequestBody(req, res, callback, maxLength = 8192) {
 }
 
 function handleAuthApi(req, res, requestUrl) {
+  if (requestUrl.pathname === '/api/session' && req.method === 'GET') {
+    const session = getSession(req);
+    sendJson(res, session ? 200 : 401, session ? {ok: true, role: session.role} : {ok: false});
+    return true;
+  }
+
   if (requestUrl.pathname === '/api/login' && req.method === 'POST') {
     readRequestBody(req, res, body => {
       let payload;
@@ -329,7 +335,23 @@ const server = http.createServer((req, res) => {
       res.end('Method Not Allowed');
       return;
     }
-    res.writeHead(302, {Location: '/'});
+    const session = getSession(req);
+    sendFile(res, path.join(rootDir, 'login.html'), session?.role || null, req);
+    return;
+  }
+
+  const session = getSession(req);
+  if (requestUrl.pathname === '/' || requestUrl.pathname === '/index.html') {
+    if (!session) {
+      res.writeHead(302, {Location: '/login.html'});
+      res.end();
+      return;
+    }
+  }
+
+  const protectedPages = ['/room.html', '/summary.html'];
+  if (protectedPages.includes(requestUrl.pathname) && !session) {
+    res.writeHead(302, {Location: '/login.html'});
     res.end();
     return;
   }
@@ -358,7 +380,7 @@ const server = http.createServer((req, res) => {
         const fallback = path.join(rootDir, 'index.html');
         fs.stat(fallback, (fallbackErr) => {
           if (!fallbackErr) {
-            sendFile(res, fallback, null, req);
+            sendFile(res, fallback, session?.role || null, req);
             return;
           }
           res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -368,7 +390,7 @@ const server = http.createServer((req, res) => {
       }
     }
 
-    sendFile(res, filePath, null, req);
+    sendFile(res, filePath, session?.role || null, req);
   });
 });
 
