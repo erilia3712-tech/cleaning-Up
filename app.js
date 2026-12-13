@@ -1191,9 +1191,64 @@ function renderMcpTable(){
   });
 }
 
+async function requireRoomPassword(){
+  const dialog = document.getElementById('room-password-dialog');
+  const form = document.getElementById('room-password-form');
+  const input = document.getElementById('room-password-input');
+  const toggle = document.getElementById('room-password-toggle');
+  const error = document.getElementById('room-password-error');
+  const roomApp = document.querySelector('.app-shell');
+  const accessKey = 'cleaning-room-password-access';
+  if(!dialog || !form || !input || !toggle || !error || !roomApp){
+    throw new Error('Elemen password halaman QR tidak ditemukan');
+  }
+
+  try {
+    if(sessionStorage.getItem(accessKey) === 'granted'){
+      roomApp.hidden = false;
+      return true;
+    }
+  } catch(storageError) {
+    console.warn('Status akses password tidak dapat dibaca:', storageError);
+  }
+
+  return new Promise(resolve => {
+    dialog.addEventListener('cancel', event => event.preventDefault());
+    toggle.addEventListener('click', () => {
+      const showPassword = input.type === 'password';
+      input.type = showPassword ? 'text' : 'password';
+      toggle.textContent = showPassword ? 'Sembunyikan' : 'Tampilkan';
+      toggle.setAttribute('aria-pressed', String(showPassword));
+      input.focus();
+    });
+    input.addEventListener('input', () => {
+      error.hidden = true;
+    });
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if(input.value.trim().toLowerCase() !== 'ppsdm'){
+        error.hidden = false;
+        input.select();
+        return;
+      }
+
+      try {
+        sessionStorage.setItem(accessKey, 'granted');
+      } catch(storageError) {
+        console.warn('Status akses password tidak dapat disimpan:', storageError);
+      }
+      dialog.close();
+      roomApp.hidden = false;
+      resolve(true);
+    });
+    dialog.showModal();
+  });
+}
+
 document.addEventListener('DOMContentLoaded', async ()=>{
-  await Promise.all([loadCustomRooms(), loadRemovedRoomIds()]);
   const page = document.body.dataset.page;
+  if((page === 'index' || page === 'room') && !(await requireRoomPassword())) return;
+  await Promise.all([loadCustomRooms(), loadRemovedRoomIds()]);
   if(page==='index') createIndex();
   if(page==='room') loadRoomPage();
   if(page==='summary') loadSummaryPage();
