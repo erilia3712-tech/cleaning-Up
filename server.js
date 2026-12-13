@@ -253,17 +253,6 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (requestUrl.pathname === '/login.html') {
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      res.writeHead(405, {'Content-Type': 'text/plain; charset=utf-8'});
-      res.end('Method Not Allowed');
-      return;
-    }
-    res.writeHead(302, {Location: '/'});
-    res.end();
-    return;
-  }
-
   if (requestUrl.pathname === '/styles.css' && (req.method === 'GET' || req.method === 'HEAD')) {
     sendFile(res, path.join(rootDir, 'styles.css'));
     return;

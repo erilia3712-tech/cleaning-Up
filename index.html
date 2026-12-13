@@ -7,7 +7,24 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body data-page="index">
-  <div class="app-shell">
+  <dialog id="room-password-dialog" class="password-dialog" aria-labelledby="room-password-title">
+    <form id="room-password-form" class="password-form">
+      <span class="badge password-badge">🧹 Cleaning Up</span>
+      <h2 id="room-password-title">Masukkan password</h2>
+      <p>Masukkan password untuk membuka daftar QR ruangan.</p>
+      <div class="field-group">
+        <span>Password</span>
+        <div class="password-input-row">
+          <input id="room-password-input" type="password" autocomplete="current-password" autocapitalize="none" required autofocus>
+          <button id="room-password-toggle" type="button" class="password-toggle" aria-controls="room-password-input" aria-pressed="false">Tampilkan</button>
+        </div>
+      </div>
+      <p id="room-password-error" class="password-error" role="alert" hidden>Password salah. Silakan coba lagi.</p>
+      <button type="submit" class="add-room-submit">Masuk</button>
+    </form>
+  </dialog>
+
+  <div class="app-shell" hidden>
     <header class="hero">
       <div>
         <span class="badge">🧹 Cleaning Up</span>
@@ -80,7 +97,6 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-  <script src="auth.js?v=20261213-no-login"></script>
-  <script src="app.js?v=20261213-github-api"></script>
+  <script src="app.js?v=20261213-password-gate-v3"></script>
 </body>
 </html>
