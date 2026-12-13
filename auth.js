@@ -3,9 +3,14 @@
   const SUPABASE_ANON_KEY = 'sb_publishable_0Kmcce09GNq6EOHEAI4yMg_279TFI19';
   const isLoginPage = document.body.dataset.page === 'login';
   const isGitHubPages = window.location.hostname === 'erilia3712-tech.github.io';
-  const API_BASE_URL = isGitHubPages
-    ? 'https://cleaning-up-erilia3712-tech.onrender.com'
-    : window.location.origin;
+  const isLocalStaticServer = !window.__APP_BASE_URL__ &&
+    ['localhost', '127.0.0.1'].includes(window.location.hostname);
+  const API_BASE_URL = isLocalStaticServer
+    ? `${window.location.protocol}//${window.location.hostname}:3000`
+    : isGitHubPages
+      ? `${SUPABASE_URL}/functions/v1/cleaning-auth`
+      : window.location.origin;
+  const usesRemoteApi = API_BASE_URL !== window.location.origin;
   const SESSION_TOKEN_KEY = 'cleaning_session_token';
   const appBaseUrl = isGitHubPages
     ? `${window.location.origin}/cleaning-Up/`
@@ -29,7 +34,11 @@
     const token = localStorage.getItem(SESSION_TOKEN_KEY);
     if (token) headers.set('Authorization', `Bearer ${token}`);
 
-    const targetUrl = `${API_BASE_URL}${requestUrl.pathname}${requestUrl.search}`;
+    let targetUrl = `${API_BASE_URL}${requestUrl.pathname}${requestUrl.search}`;
+    if (isGitHubPages) {
+      targetUrl = `${API_BASE_URL}?path=${encodeURIComponent(requestUrl.pathname)}`;
+      headers.set('apikey', SUPABASE_ANON_KEY);
+    }
     const credentials = API_BASE_URL === window.location.origin ? 'same-origin' : 'omit';
     const responsePromise = originalFetch(targetUrl, {...options, headers, credentials});
     if (requestUrl.pathname === '/api/logout') {
@@ -57,7 +66,7 @@
       if (isLoginPage) return true;
       const session = await getSession();
       if (session) {
-        if (isGitHubPages) addRemoteSessionToolbar(session);
+        if (usesRemoteApi) addRemoteSessionToolbar(session);
         return true;
       }
       window.location.replace(getAppUrl('login.html'));
@@ -65,13 +74,41 @@
     }
   };
 
+  function bindLogoutButton(button) {
+    if (!button || button.dataset.authBound === 'true') return;
+    button.dataset.authBound = 'true';
+    button.textContent = 'Keluar / Ganti akun';
+
+    const message = document.createElement('span');
+    message.className = 'session-error';
+    message.setAttribute('role', 'alert');
+    message.hidden = true;
+    button.parentElement.appendChild(message);
+
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      message.hidden = true;
+
+      try {
+        const response = await fetch('/api/logout', {method: 'POST'});
+        if (!response.ok) throw new Error(`Keluar gagal (HTTP ${response.status}). Coba lagi.`);
+        localStorage.removeItem(SESSION_TOKEN_KEY);
+        window.location.replace(getAppUrl('login.html'));
+      } catch (error) {
+        message.textContent = error.message || 'Tidak bisa keluar. Coba lagi.';
+        message.hidden = false;
+        button.disabled = false;
+      }
+    });
+  }
+
   function addRemoteSessionToolbar(session) {
     if (document.getElementById('logout-btn')) return;
 
     const toolbar = document.createElement('div');
     toolbar.className = 'session-toolbar';
     const label = document.createElement('span');
-    label.textContent = 'Masuk sebagai ';
+    label.textContent = 'Sedang masuk sebagai ';
     const role = document.createElement('strong');
     role.textContent = session.role.toUpperCase();
     label.appendChild(role);
@@ -79,15 +116,14 @@
     const logoutButton = document.createElement('button');
     logoutButton.type = 'button';
     logoutButton.id = 'logout-btn';
-    logoutButton.textContent = 'Keluar';
-    logoutButton.addEventListener('click', async () => {
-      const response = await fetch('/api/logout', {method: 'POST'});
-      if (response.ok) window.location.replace(getAppUrl('login.html'));
-    });
+    logoutButton.textContent = 'Keluar / Ganti akun';
 
     toolbar.append(label, logoutButton);
     document.body.prepend(toolbar);
+    bindLogoutButton(logoutButton);
   }
+
+  bindLogoutButton(document.getElementById('logout-btn'));
 
   if (!isLoginPage) return;
 
@@ -134,7 +170,7 @@
         throw new Error(result.error || 'Login gagal');
       }
 
-      if (isGitHubPages) {
+      if (usesRemoteApi) {
         if (!result.token) throw new Error('Server login belum mengirimkan sesi. Coba lagi.');
         localStorage.setItem(SESSION_TOKEN_KEY, result.token);
       }

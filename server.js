@@ -81,12 +81,7 @@ function injectBaseUrl(html, req) {
 function injectSessionControls(html, role) {
   if (!role) return html;
 
-  const controls = `<div class="session-toolbar"><span>Masuk sebagai <strong>${role.toUpperCase()}</strong></span><button type="button" id="logout-btn">Keluar</button></div><script>
-    document.getElementById('logout-btn').addEventListener('click', async () => {
-      const response = await fetch('/api/logout', {method: 'POST'});
-      if (response.ok) window.location.href = '/login.html';
-    });
-  </script>`;
+  const controls = `<div class="session-toolbar"><span>Sedang masuk sebagai <strong>${role.toUpperCase()}</strong></span><button type="button" id="logout-btn">Keluar / Ganti akun</button></div>`;
 
   return html.replace(/(<body\b[^>]*>)/i, `$1${controls}`);
 }
@@ -333,11 +328,19 @@ function sendFile(res, filePath, role, req) {
 const server = http.createServer((req, res) => {
   const requestUrl = new URL(req.url, `http://${req.headers.host || `${host}:${port}`}`);
   const isApiRequest = requestUrl.pathname.startsWith('/api/');
-  const allowedOrigin = process.env.PUBLIC_APP_ORIGIN;
-  const hasAllowedOrigin = Boolean(allowedOrigin && req.headers.origin === allowedOrigin);
+  const allowedOrigins = new Set((process.env.PUBLIC_APP_ORIGIN || '')
+    .split(',')
+    .map(origin => origin.trim())
+    .filter(Boolean));
+  if (!isProduction) {
+    allowedOrigins.add('http://localhost:5500');
+    allowedOrigins.add('http://127.0.0.1:5500');
+  }
+  const requestOrigin = req.headers.origin;
+  const hasAllowedOrigin = Boolean(requestOrigin && allowedOrigins.has(requestOrigin));
 
   if (isApiRequest && hasAllowedOrigin) {
-    res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+    res.setHeader('Access-Control-Allow-Origin', requestOrigin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
