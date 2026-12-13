@@ -3,32 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Login - Cleaning Up</title>
-  <link rel="stylesheet" href="styles.css">
+  <meta http-equiv="refresh" content="0; url=./">
+  <title>Cleaning Up</title>
 </head>
-<body data-page="login">
-  <main class="login-card">
-    <span class="badge">🧹 Cleaning Up</span>
-    <h1>Masuk ke aplikasi</h1>
-    <p class="subtle">Silakan masuk menggunakan akun PJ atau OB.</p>
-
-    <form id="login-form" class="login-form">
-      <label class="field-group">
-        <span>Nama pengguna</span>
-        <select id="login-role" name="role" required>
-          <option value="pj">PJ</option>
-          <option value="ob">OB</option>
-        </select>
-      </label>
-      <label class="field-group">
-        <span>Password</span>
-        <input id="login-password" name="password" type="password" autocomplete="current-password" required autofocus>
-      </label>
-      <button id="login-submit" type="submit">Masuk</button>
-      <p id="login-error" class="login-error" role="alert" hidden></p>
-    </form>
-  </main>
-
-  <script src="auth.js?v=20261213-supabase-auth"></script>
+<body>
+  <p>Silakan lanjut ke <a href="./">aplikasi Cleaning Up</a>.</p>
+  <script>window.location.replace('./');</script>
 </body>
 </html>

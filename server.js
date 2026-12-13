@@ -2,24 +2,13 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const crypto = require('crypto');
 
 const host = '0.0.0.0';
 const port = process.env.PORT || 3000;
 const rootDir = __dirname;
 const dataFile = path.join(rootDir, 'cleaning-data.json');
 const roomsFile = path.join(rootDir, 'cleaning-rooms.json');
-const sessionDurationMs = 8 * 60 * 60 * 1000;
-const sessionCookieName = 'cleaning_session';
 const isProduction = process.env.NODE_ENV === 'production';
-const users = {
-  pj: process.env.PJ_PASSWORD || (isProduction ? '' : 'ppsdm'),
-  ob: process.env.OB_PASSWORD || (isProduction ? '' : 'bnn')
-};
-if (isProduction && (!users.pj || !users.ob)) {
-  throw new Error('Set PJ_PASSWORD and OB_PASSWORD in the production environment.');
-}
-const sessions = new Map();
 
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8',
@@ -78,41 +67,6 @@ function injectBaseUrl(html, req) {
   return html.replace('</head>', `<script>window.__APP_BASE_URL__ = ${JSON.stringify(baseUrl)};</script></head>`);
 }
 
-function injectSessionControls(html, role) {
-  if (!role) return html;
-
-  const controls = `<div class="session-toolbar"><span>Sedang masuk sebagai <strong>${role.toUpperCase()}</strong></span><button type="button" id="logout-btn">Keluar / Ganti akun</button></div>`;
-
-  return html.replace(/(<body\b[^>]*>)/i, `$1${controls}`);
-}
-
-function getCookies(req) {
-  return Object.fromEntries((req.headers.cookie || '').split(';').map(cookie => {
-    const separator = cookie.indexOf('=');
-    if (separator < 0) return ['', ''];
-    return [cookie.slice(0, separator).trim(), cookie.slice(separator + 1).trim()];
-  }).filter(([name]) => name));
-}
-
-function getSession(req) {
-  const bearer = (req.headers.authorization || '').match(/^Bearer\s+([a-f0-9]+)$/i);
-  const token = bearer ? bearer[1] : getCookies(req)[sessionCookieName];
-  if (!token) return null;
-
-  const session = sessions.get(token);
-  if (!session) return null;
-  if (session.expiresAt <= Date.now()) {
-    sessions.delete(token);
-    return null;
-  }
-  return session;
-}
-
-function setSessionCookie(res, req, token, maxAge) {
-  const secure = req.socket.encrypted || process.env.COOKIE_SECURE === 'true' ? '; Secure' : '';
-  res.setHeader('Set-Cookie', `${sessionCookieName}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure}`);
-}
-
 function readRequestBody(req, res, callback, maxLength = 8192) {
   let body = '';
   let tooLarge = false;
@@ -127,62 +81,6 @@ function readRequestBody(req, res, callback, maxLength = 8192) {
   req.on('end', () => {
     if (!tooLarge) callback(body);
   });
-}
-
-function handleAuthApi(req, res, requestUrl) {
-  if (requestUrl.pathname === '/api/session' && req.method === 'GET') {
-    const session = getSession(req);
-    sendJson(res, session ? 200 : 401, session ? {ok: true, role: session.role} : {ok: false});
-    return true;
-  }
-
-  if (requestUrl.pathname === '/api/login' && req.method === 'POST') {
-    readRequestBody(req, res, body => {
-      let payload;
-      try {
-        payload = JSON.parse(body || '{}');
-      } catch {
-        sendJson(res, 400, {error: 'Data login tidak valid'});
-        return;
-      }
-
-      const role = typeof payload.role === 'string' ? payload.role.toLowerCase() : '';
-      const password = typeof payload.password === 'string' ? payload.password : '';
-      const expectedPassword = users[role];
-      if (!expectedPassword) {
-        sendJson(res, 401, {error: 'Nama pengguna atau password salah'});
-        return;
-      }
-
-      const providedHash = crypto.createHash('sha256').update(password).digest();
-      const expectedHash = crypto.createHash('sha256').update(expectedPassword).digest();
-      if (!crypto.timingSafeEqual(providedHash, expectedHash)) {
-        sendJson(res, 401, {error: 'Nama pengguna atau password salah'});
-        return;
-      }
-
-      const now = Date.now();
-      sessions.forEach((session, token) => {
-        if (session.expiresAt <= now) sessions.delete(token);
-      });
-      const token = crypto.randomBytes(32).toString('hex');
-      sessions.set(token, {role, expiresAt: now + sessionDurationMs});
-      setSessionCookie(res, req, token, sessionDurationMs / 1000);
-      sendJson(res, 200, {ok: true, role, token});
-    });
-    return true;
-  }
-
-  if (requestUrl.pathname === '/api/logout' && req.method === 'POST') {
-    const bearer = (req.headers.authorization || '').match(/^Bearer\s+([a-f0-9]+)$/i);
-    const token = bearer ? bearer[1] : getCookies(req)[sessionCookieName];
-    if (token) sessions.delete(token);
-    setSessionCookie(res, req, '', 0);
-    sendJson(res, 200, {ok: true});
-    return true;
-  }
-
-  return false;
 }
 
 function readSharedData() {
@@ -303,10 +201,9 @@ function handleDataApi(req, res, requestUrl) {
   return true;
 }
 
-function sendFile(res, filePath, role, req) {
+function sendFile(res, filePath, req) {
   const ext = path.extname(filePath).toLowerCase();
   const contentType = mimeTypes[ext] || 'application/octet-stream';
-  if (role) res.setHeader('Cache-Control', 'no-store');
 
   if (ext === '.html') {
     fs.readFile(filePath, 'utf8', (err, html) => {
@@ -316,7 +213,7 @@ function sendFile(res, filePath, role, req) {
         return;
       }
       res.writeHead(200, { 'Content-Type': contentType });
-      res.end(injectSessionControls(injectBaseUrl(html, req), role));
+      res.end(injectBaseUrl(html, req));
     });
     return;
   }
@@ -356,36 +253,13 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (handleAuthApi(req, res, requestUrl)) return;
-
   if (requestUrl.pathname === '/login.html') {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, {'Content-Type': 'text/plain; charset=utf-8'});
       res.end('Method Not Allowed');
       return;
     }
-    const session = getSession(req);
-    sendFile(res, path.join(rootDir, 'login.html'), session?.role || null, req);
-    return;
-  }
-
-  const session = getSession(req);
-  if ((requestUrl.pathname === '/api/rooms' || requestUrl.pathname.startsWith('/api/data/')) && !session) {
-    sendJson(res, 401, {error: 'Sesi login diperlukan'});
-    return;
-  }
-
-  if (requestUrl.pathname === '/' || requestUrl.pathname === '/index.html') {
-    if (!session) {
-      res.writeHead(302, {Location: '/login.html'});
-      res.end();
-      return;
-    }
-  }
-
-  const protectedPages = ['/room.html', '/summary.html'];
-  if (protectedPages.includes(requestUrl.pathname) && !session) {
-    res.writeHead(302, {Location: '/login.html'});
+    res.writeHead(302, {Location: '/'});
     res.end();
     return;
   }
@@ -414,7 +288,7 @@ const server = http.createServer((req, res) => {
         const fallback = path.join(rootDir, 'index.html');
         fs.stat(fallback, (fallbackErr) => {
           if (!fallbackErr) {
-            sendFile(res, fallback, session?.role || null, req);
+            sendFile(res, fallback, req);
             return;
           }
           res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -424,7 +298,7 @@ const server = http.createServer((req, res) => {
       }
     }
 
-    sendFile(res, filePath, session?.role || null, req);
+    sendFile(res, filePath, req);
   });
 });
 

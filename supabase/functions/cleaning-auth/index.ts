@@ -73,7 +73,7 @@ async function requestSessionStore(path: string, options: RequestInit = {}) {
   return response;
 }
 
-async function createSession(role: string) {
+async function createSession(username: string) {
   const token = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
   const expiresAt = new Date(Date.now() + SESSION_DURATION_MS);
   const tokenHash = await hashToken(token);
@@ -82,7 +82,7 @@ async function createSession(role: string) {
     headers: {'Prefer': 'return=minimal'},
     body: JSON.stringify({
       token_hash: tokenHash,
-      user_role: role,
+      username,
       expires_at: expiresAt.toISOString()
     })
   });
@@ -93,7 +93,7 @@ async function getSession(token: string) {
   if (!/^[a-f0-9]{64}$/i.test(token)) return null;
   const tokenHash = await hashToken(token);
   const query = new URLSearchParams({
-    select: 'user_role,expires_at',
+    select: 'username,expires_at',
     token_hash: `eq.${tokenHash}`,
     limit: '1'
   });
@@ -105,7 +105,7 @@ async function getSession(token: string) {
     await deleteSession(tokenHash);
     return null;
   }
-  return {role: session.user_role};
+  return {username: session.username};
 }
 
 async function deleteSession(tokenHash: string) {
@@ -126,30 +126,29 @@ Deno.serve(async request => {
   const path = new URL(request.url).searchParams.get('path');
   try {
     if (path === '/api/login' && request.method === 'POST') {
-      const pjPassword = Deno.env.get('PJ_PASSWORD');
-      const obPassword = Deno.env.get('OB_PASSWORD');
-      if (!pjPassword || !obPassword) {
+      const loginUsername = Deno.env.get('LOGIN_USERNAME');
+      const loginPassword = Deno.env.get('LOGIN_PASSWORD');
+      if (!loginUsername || !loginPassword) {
         return sendJson(503, {error: 'Login belum dikonfigurasi di server.'}, corsHeaders);
       }
 
-      let body: {role?: unknown; password?: unknown};
+      let body: {username?: unknown; password?: unknown};
       try {
         body = await request.json();
       } catch {
         return sendJson(400, {error: 'Format permintaan login tidak valid.'}, corsHeaders);
       }
       if (!body || typeof body !== 'object' ||
-          (body.role !== 'pj' && body.role !== 'ob') ||
+          typeof body.username !== 'string' ||
           typeof body.password !== 'string') {
         return sendJson(400, {error: 'Nama pengguna atau password tidak valid.'}, corsHeaders);
       }
-      const expectedPassword = body.role === 'pj' ? pjPassword : obPassword;
-      if (!await matchesPassword(body.password, expectedPassword)) {
+      if (body.username !== loginUsername || !await matchesPassword(body.password, loginPassword)) {
         return sendJson(401, {error: 'Nama pengguna atau password salah.'}, corsHeaders);
       }
 
-      const session = await createSession(body.role);
-      return sendJson(200, {ok: true, role: body.role, token: session.token}, corsHeaders);
+      const session = await createSession(loginUsername);
+      return sendJson(200, {ok: true, username: loginUsername, token: session.token}, corsHeaders);
     }
 
     if (path === '/api/session' && request.method === 'GET') {

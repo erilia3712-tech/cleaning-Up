@@ -407,10 +407,6 @@ async function persistCustomRooms(rooms){
     return saveToCloud();
   }
   if(response.status === 404 || response.status === 405) return saveToCloud();
-  if(response.redirected && new URL(response.url).pathname === '/login.html'){
-    throw new Error('Sesi login berakhir. Silakan login kembali lalu coba lagi.');
-  }
-
   const contentType = response.headers.get('Content-Type') || '';
   let result = null;
   if(contentType.includes('application/json')){
@@ -457,10 +453,6 @@ async function persistRemovedRoomIds(ids){
     if(await saveToCloud()) return 'cloud';
     return saveLocally();
   }
-  if(response.redirected && new URL(response.url).pathname === '/login.html'){
-    throw new Error('Sesi login berakhir. Silakan login kembali lalu coba lagi.');
-  }
-
   const contentType = response.headers.get('Content-Type') || '';
   const result = contentType.includes('application/json') ? await response.json() : null;
   if(!response.ok || !result || result.ok !== true){
@@ -1200,7 +1192,6 @@ function renderMcpTable(){
 }
 
 document.addEventListener('DOMContentLoaded', async ()=>{
-  if (window.CleaningUpAuth && !(await window.CleaningUpAuth.requireSession())) return;
   await Promise.all([loadCustomRooms(), loadRemovedRoomIds()]);
   const page = document.body.dataset.page;
   if(page==='index') createIndex();
